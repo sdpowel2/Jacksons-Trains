@@ -1,6 +1,7 @@
 // Jackson's Trains: build a wooden railway on the mat, then send the train round.
 
-import { TYPES, TRAY_ORDER } from './pieces.js';
+import { TYPES, TRAY_ORDER, MAX_LEVEL, LONG, W, rampRise } from './pieces.js';
+import { CARS, CAR_ORDER, DEFAULT_TRAIN } from './cars.js';
 import { Layout, starterLoop } from './layout.js';
 import { Train } from './train.js';
 import * as draw from './draw.js';
@@ -10,16 +11,20 @@ const STORE_KEY = 'jacksons-trains.v1';
 const SLOW = 95;
 const FAST = 210;
 const TAU = Math.PI * 2;
+const MAX_CARS = 200;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('mat');
 const ctx = canvas.getContext('2d');
 const tray = $('tray');
 const trayRow = $('trayRow');
+const carRow = $('carRow');
+const strip = $('strip');
 const pieceTools = $('pieceTools');
 
 const layout = new Layout();
 let train = null;
+let trainCars = [...DEFAULT_TRAIN];   // the cars the train is made of, front first
 let lastEngine = null;      // where the engine was last drawn
 let running = false;
 let fast = false;
@@ -115,7 +120,7 @@ function reveal(wx, wy, margin = 70) {
 
 // --- saving and undo -----------------------------------------------------------
 
-const snapshot = () => ({ layout: layout.serialize(), muted, fast });
+const snapshot = () => ({ layout: layout.serialize(), muted, fast, cars: trainCars });
 
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(snapshot())); } catch { /* private mode */ }
@@ -160,7 +165,7 @@ function syncTrain() {
     }
   }
   const speed = train ? train.speed : 0;
-  train = Train.spawn(layout, home);
+  train = Train.spawn(layout, home, trainCars);
   train.speed = speed;
 }
 
@@ -207,7 +212,10 @@ function puff(x, y, r = 7) {
   });
 }
 
-/** Where a piece would click into place if one of its ends is close to a free end. */
+/**
+ * Where a piece would click into place if one of its ends is close to a free end.
+ * The piece takes the height of the end it joins; a ramp may flip between up and down.
+ */
 function snapPose(type, base, allowSnap = true) {
   const T = TYPES[type];
   if (allowSnap && T.conns.length) {
@@ -219,12 +227,19 @@ function snapPose(type, base, allowSnap = true) {
       const y = base.y + c.x * sn + c.y * cs;
       for (const o of layout.open) {
         const d = Math.hypot(o.x - x, o.y - y);
-        if (d < reach && (!best || d < best.d)) best = { d, k, o };
+        if (d >= reach || (best && d >= best.d)) continue;
+        const fit = layout.adapt(type, k, o.level);
+        if (fit) best = { d, k, o, fit };
       }
     });
-    if (best) return { ...layout.attachPose(type, best.k, best.o), snapped: true };
+    if (best) {
+      return {
+        ...layout.attachPose(type, best.k, best.o), snapped: true,
+        type: best.fit.type, level: best.fit.level,
+      };
+    }
   }
-  return { x: base.x, y: base.y, rot: base.rot, snapped: false };
+  return { x: base.x, y: base.y, rot: base.rot, snapped: false, type, level: layout.restLevel(type) };
 }
 
 /** An empty patch of mat near the middle of the screen. */
@@ -286,13 +301,24 @@ function placed(piece, follow) {
 function appendPiece(type) {
   const T = TYPES[type];
   pushUndo();
-  let pose;
-  if (T.track && active && layout.isOpen(active.pid, active.ci)) {
-    pose = layout.attachPose(type, 0, layout.conn(layout.get(active.pid), active.ci));
+  let piece;
+  let end = T.track && active && layout.isOpen(active.pid, active.ci)
+    ? layout.conn(layout.get(active.pid), active.ci) : null;
+  if (end) {
+    let fit = layout.adapt(type, 0, end.level);
+    if (!fit) {
+      // A bridge span has to be up in the air, so climb a ramp to it first.
+      const up = layout.adapt('rampUp', 0, end.level);
+      const at = layout.attachPose(up.type, 0, end);
+      end = layout.conn(layout.add(up.type, at.x, at.y, at.rot, 0, up.level), 1);
+      fit = layout.adapt(type, 0, end.level);
+    }
+    const pose = layout.attachPose(fit.type, 0, end);
+    piece = layout.add(fit.type, pose.x, pose.y, pose.rot, 0, fit.level);
   } else {
-    pose = freeSpot(type);
+    const pose = freeSpot(type);
+    piece = layout.add(type, pose.x, pose.y, pose.rot, 0, layout.restLevel(type));
   }
-  const piece = layout.add(type, pose.x, pose.y, pose.rot);
   selectedId = null;
   placed(piece, true);
   commit();
@@ -363,7 +389,7 @@ function beginMove(g, piece) {
   checkActive();
   syncTrain();
   updateUI();
-  g.move = { piece, rot: piece.rot, gx: grab.x - piece.x, gy: grab.y - piece.y, snapped: false };
+  g.move = { piece, type: piece.type, rot: piece.rot, gx: grab.x - piece.x, gy: grab.y - piece.y, snapped: false };
   tray.classList.add('binning');
 }
 
@@ -372,12 +398,14 @@ function updateMove(g, sx, sy) {
   const w = toWorld(sx, sy);
   const bin = overTray(sy);
   tray.classList.toggle('over', bin);
-  const pose = snapPose(piece.type, { x: w.x - g.move.gx, y: w.y - g.move.gy, rot: g.move.rot }, !bin);
+  const pose = snapPose(g.move.type, { x: w.x - g.move.gx, y: w.y - g.move.gy, rot: g.move.rot }, !bin);
   if (pose.snapped && !g.move.snapped) sound.tick();
   g.move.snapped = pose.snapped;
   piece.x = pose.x;
   piece.y = pose.y;
   piece.rot = pose.rot;
+  piece.type = pose.type;
+  piece.level = pose.level;
 }
 
 function endMove(g, sy, cancelled) {
@@ -508,10 +536,10 @@ let press = null;
 let lastDragEnd = 0;
 
 function moveGhost(sx, sy) {
-  const T = TYPES[ghost.type];
+  const T = TYPES[ghost.base];
   const w = toWorld(sx, sy - 46);       // hold the piece above the finger so it can be seen
   const bin = overTray(sy);
-  const pose = snapPose(ghost.type, { x: w.x - T.cx, y: w.y - T.cy, rot: 0 }, !bin);
+  const pose = snapPose(ghost.base, { x: w.x - T.cx, y: w.y - T.cy, rot: 0 }, !bin);
   if (pose.snapped && !ghost.snapped) sound.tick();
   Object.assign(ghost, pose, { hidden: bin });
 }
@@ -542,7 +570,7 @@ function buildTray() {
         try { tile.setPointerCapture(e.pointerId); } catch { /* fine */ }
         selectedId = null;
         updateUI();
-        ghost = { type, x: 0, y: 0, rot: 0, snapped: false, hidden: false };
+        ghost = { type, base: type, level: layout.restLevel(type), x: 0, y: 0, rot: 0, snapped: false, hidden: false };
       }
       moveGhost(e.clientX, e.clientY);
     });
@@ -557,7 +585,7 @@ function buildTray() {
       ghost = null;
       if (cancelled || !g || overTray(e.clientY)) return;
       pushUndo();
-      const piece = layout.add(g.type, g.x, g.y, g.rot);
+      const piece = layout.add(g.type, g.x, g.y, g.rot, 0, g.level);
       placed(piece, false);
       commit();
     };
@@ -570,6 +598,92 @@ function buildTray() {
     trayRow.append(tile);
   }
 }
+
+// --- the train builder ---------------------------------------------------------
+
+function nope(el) {
+  el.classList.remove('nope');
+  void el.offsetWidth;
+  el.classList.add('nope');
+  sound.bump();
+}
+
+/** The row showing the train as it is now. Tap a car to take it off. */
+function buildStrip() {
+  strip.textContent = '';
+  trainCars.forEach((kind, i) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'chip';
+    chip.setAttribute('aria-label', `Take off the ${CARS[kind].label.toLowerCase()}`);
+    const icon = document.createElement('canvas');
+    draw.drawCarIcon(icon, kind, Math.round(CARS[kind].len * 0.95) + 6, 34);
+    chip.append(icon);
+    chip.addEventListener('click', () => { sound.unlock(); removeCar(i, chip); });
+    strip.append(chip);
+  });
+}
+
+function carsChanged() {
+  if (train) train.setCars(trainCars);
+  buildStrip();
+  save();
+}
+
+function addCar(kind, tile) {
+  if (trainCars.length >= MAX_CARS) { nope(tile); return; }
+  trainCars.push(kind);
+  carsChanged();
+  sound.clack();
+  const last = strip.lastElementChild;
+  if (last) last.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function removeCar(i, chip) {
+  if (trainCars.length <= 1) { nope(chip); return; }   // a train needs at least one car
+  trainCars.splice(i, 1);
+  carsChanged();
+  sound.pop();
+}
+
+function buildCarTray() {
+  const size = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tile')) || 68;
+  carRow.textContent = '';
+  for (const kind of CAR_ORDER) {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'tile';
+    tile.dataset.car = kind;
+    tile.setAttribute('aria-label', `Add a ${CARS[kind].label.toLowerCase()}`);
+    const icon = document.createElement('canvas');
+    draw.drawCarIcon(icon, kind, size - 8, Math.round((size - 8) * 0.62));
+    tile.append(icon);
+    tile.addEventListener('click', () => { sound.unlock(); addCar(kind, tile); });
+    carRow.append(tile);
+  }
+  draw.drawIcon($('tabTrack').querySelector('canvas'), 'curveL', 36);
+  draw.drawCarIcon($('tabTrain').querySelector('canvas'), 'engine', 44, 28);
+}
+
+/** Switch the tray between track pieces and train cars. */
+function setMode(mode) {
+  const building = mode === 'train';
+  tray.dataset.mode = mode;
+  trayRow.hidden = building;
+  carRow.hidden = !building;
+  strip.hidden = !building;
+  $('tabTrack').setAttribute('aria-selected', String(!building));
+  $('tabTrain').setAttribute('aria-selected', String(building));
+  resize();
+}
+
+$('tabTrack').addEventListener('click', () => { sound.unlock(); sound.tick(); setMode('track'); });
+$('tabTrain').addEventListener('click', () => {
+  sound.unlock();
+  sound.tick();
+  setMode('train');
+  if (lastEngine) reveal(lastEngine.x, lastEngine.y);
+});
 
 // --- buttons -------------------------------------------------------------------
 
@@ -703,12 +817,41 @@ function render() {
   const down = seen.filter((p) => !p.floating);
   const held = seen.filter((p) => p.floating);
 
-  for (const p of down) draw.drawGround(ctx, p);
+  const poses = train ? train.carPoses() : null;
+  if (poses) lastEngine = { x: poses[0].x, y: poses[0].y, h: poses[0].h };
   const sel = layout.get(selectedId);
-  if (sel && !sel.floating) draw.drawGlow(ctx, sel);
-  for (const p of down) draw.drawShadow(ctx, p);
-  for (const p of down) draw.drawBody(ctx, p);
-  for (const j of layout.jointList || []) draw.drawJoint(ctx, j);
+  const glow = (list) => { if (sel && !sel.floating && list.includes(sel)) draw.drawGlow(ctx, sel); };
+
+  // Painted from the mat upwards, one level at a time, so that a train on the
+  // ground passes under a bridge and a train on the bridge passes over it.
+  for (const p of down) draw.drawGround(ctx, p);
+  for (let level = 0; level <= MAX_LEVEL; level++) {
+    const flat = down.filter((p) => p.level === level && !TYPES[p.type].ramp);
+    const ramps = down.filter((p) => p.level === level && TYPES[p.type].ramp);
+    const cars = poses ? poses.filter((c) => Math.min(MAX_LEVEL, Math.round(c.alt)) === level) : [];
+    if (!flat.length && !ramps.length && !cars.length) continue;
+
+    glow(flat);
+    for (const p of flat) draw.drawShadow(ctx, p);
+    for (const p of flat) draw.drawBody(ctx, p);
+
+    // A car on this level may be passing beneath the high end of a ramp.
+    const beneath = cars.filter((c) => ramps.some((r) => {
+      if (c.seg && c.seg.pid === r.id) return false;
+      const l = layout.toLocal(r, c.x, c.y);
+      return l.x > 0 && l.x < LONG && Math.abs(l.y) < W / 2 + 14 && rampRise(TYPES[r.type], l.x / LONG) > 0.55;
+    }));
+    if (beneath.length) draw.drawTrain(ctx, beneath);
+
+    glow(ramps);
+    for (const p of ramps) draw.drawShadow(ctx, p);
+    for (const p of ramps) draw.drawBody(ctx, p);
+    for (const j of layout.jointList || []) if (j.a.level === level) draw.drawJoint(ctx, j);
+
+    const above = cars.filter((c) => !beneath.includes(c));
+    if (above.length) draw.drawTrain(ctx, above);
+    for (const p of flat) draw.drawOver(ctx, p);
+  }
 
   markers = [];
   for (const o of layout.open || []) {
@@ -716,14 +859,6 @@ function render() {
     const m = draw.drawOpenEnd(ctx, o, isActive, time, cam.z);
     markers.push({ x: m.x, y: m.y, pid: o.pid, ci: o.ci });
   }
-
-  let poses = null;
-  if (train) {
-    poses = train.carPoses();
-    lastEngine = { x: poses[0].x, y: poses[0].y, h: poses[0].h };
-    draw.drawTrain(ctx, poses);
-  }
-  for (const p of down) draw.drawOver(ctx, p);
   draw.drawParticles(ctx, particles);
 
   const lifted = held.map((piece) => ({ piece, snapped: !!(gesture && gesture.move && gesture.move.snapped) }));
@@ -769,10 +904,11 @@ function frame(now) {
     if (chuffRun > 44) {
       chuffRun = 0;
       chuffBeat++;
-      const engine = poses[0];
-      const piece = engine.seg && !engine.seg.gap ? layout.get(engine.seg.pid) : null;
-      if (!(piece && piece.type === 'tunnel')) {
-        puff(engine.x + Math.cos(engine.h) * 20, engine.y + Math.sin(engine.h) * 20);
+      for (const car of poses) {
+        if (!CARS[car.car.kind].steam) continue;
+        const piece = car.seg && !car.seg.gap ? layout.get(car.seg.pid) : null;
+        if (piece && piece.type === 'tunnel') continue;
+        puff(car.x + Math.cos(car.h) * 20, car.y + Math.sin(car.h) * 20);
       }
       sound.chuff(chuffBeat % 4 === 0);
     }
@@ -789,6 +925,10 @@ function start(hot) {
   }
   if (!saved || !layout.load(saved.layout)) starterLoop(layout, upright());
   if (saved) {
+    if (Array.isArray(saved.cars)) {
+      const cars = saved.cars.filter((k) => CARS[k]).slice(0, MAX_CARS);
+      if (cars.length) trainCars = cars;
+    }
     fast = !!saved.fast;
     muted = !!saved.muted;
     sound.setMuted(muted);
@@ -796,6 +936,8 @@ function start(hot) {
     $('sound').setAttribute('aria-pressed', String(!muted));
   }
   buildTray();
+  buildCarTray();
+  buildStrip();
   resize();
   commit();
   fit(false);
@@ -817,7 +959,8 @@ if ('serviceWorker' in navigator && secure && window.top === window) {
 
 // A small handle for tests and for tinkering from the console.
 window.trains = {
-  layout, cam, appendPiece, setRunning, fit,
+  layout, cam, appendPiece, setRunning, fit, setMode,
+  get cars() { return trainCars; },
   get train() { return train; },
   get active() { return active; },
 };

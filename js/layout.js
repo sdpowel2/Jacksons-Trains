@@ -1,6 +1,6 @@
 // The track layout: placed pieces and the joints between their connectors.
 
-import { TYPES, W } from './pieces.js';
+import { TYPES, W, MAX_LEVEL } from './pieces.js';
 
 // Wooden track has some give. Two ends that nearly meet still join, so loops
 // that are a few millimetres out close anyway, like the real thing.
@@ -25,8 +25,8 @@ export class Layout {
 
   get(id) { return this.byId.get(id); }
 
-  add(type, x, y, rot, state = 0) {
-    const piece = { id: this.nextId++, type, x, y, rot, state, ver: 0, floating: false };
+  add(type, x, y, rot, state = 0, level = 0) {
+    const piece = { id: this.nextId++, type, x, y, rot, state, level, ver: 0, floating: false };
     this.pieces.push(piece);
     this.byId.set(piece.id, piece);
     return piece;
@@ -65,11 +65,43 @@ export class Layout {
     return this.toWorld(piece, T.cx, T.cy);
   }
 
-  /** World position and outward angle of a connector. */
+  /** How high a connector sits: 0 is on the mat. Ramps have one end a level up. */
+  connLevel(piece, ci) {
+    const ramp = TYPES[piece.type].ramp;
+    if (!ramp) return piece.level;
+    return piece.level + (ramp > 0 ? ci : 1 - ci);
+  }
+
+  /** Drawing height of a piece: ramps sit between their two levels. */
+  z(piece) {
+    return piece.level + (TYPES[piece.type].ramp ? 0.5 : 0);
+  }
+
+  /** World position, outward angle and level of a connector. */
   conn(piece, ci) {
     const c = TYPES[piece.type].conns[ci];
     const p = this.toWorld(piece, c.x, c.y);
-    return { x: p.x, y: p.y, a: c.a + piece.rot, pid: piece.id, ci };
+    return { x: p.x, y: p.y, a: c.a + piece.rot, pid: piece.id, ci, level: this.connLevel(piece, ci) };
+  }
+
+  /** The level a loose piece of this type rests at. */
+  restLevel(type) { return TYPES[type].minLevel || 0; }
+
+  /**
+   * The type and level a piece needs so its connector k meets an end at `level`.
+   * Plain track takes the level of whatever it joins. A ramp joined by its wrong
+   * end turns into its mirror image (up becomes down). Returns null if it cannot fit.
+   */
+  adapt(type, k, level) {
+    const T = TYPES[type];
+    if (!T.ramp) return level >= (T.minLevel || 0) ? { type, level } : null;
+    const endIsLow = T.ramp > 0 ? k === 0 : k === 1;
+    if (endIsLow) {
+      if (level < MAX_LEVEL) return { type, level };
+      return { type: T.ramp > 0 ? 'rampDown' : 'rampUp', level: level - 1 };
+    }
+    if (level > 0) return { type, level: level - 1 };
+    return { type: T.ramp > 0 ? 'rampDown' : 'rampUp', level: 0 };
   }
 
   /** The pose a new piece needs so its connector k plugs into `target`. */
@@ -96,7 +128,7 @@ export class Layout {
     for (let i = 0; i < all.length; i++) {
       for (let j = i + 1; j < all.length; j++) {
         const a = all[i], b = all[j];
-        if (a.pid === b.pid) continue;
+        if (a.pid === b.pid || a.level !== b.level) continue;
         const d = Math.hypot(a.x - b.x, a.y - b.y);
         if (d > JOIN_DIST) continue;
         if (Math.abs(angDiff(a.a, b.a + Math.PI)) > JOIN_ANGLE) continue;
@@ -131,8 +163,10 @@ export class Layout {
 
   /** Topmost piece under a world point. */
   hit(wx, wy, slack = 8) {
-    for (let i = this.pieces.length - 1; i >= 0; i--) {
-      const piece = this.pieces[i];
+    // Higher pieces are on top; among equals, the most recently touched.
+    const order = this.pieces.map((piece, i) => ({ piece, i }))
+      .sort((p, q) => this.z(q.piece) - this.z(p.piece) || q.i - p.i);
+    for (const { piece } of order) {
       const T = TYPES[piece.type];
       const l = this.toLocal(piece, wx, wy);
       if (Math.hypot(l.x - T.cx, l.y - T.cy) > T.radius + slack) continue;
@@ -166,7 +200,7 @@ export class Layout {
     return {
       v: 1,
       pieces: this.pieces.map((p) => ({
-        t: p.type, x: r2(p.x), y: r2(p.y), r: Math.round(p.rot * 1e6) / 1e6, s: p.state,
+        t: p.type, x: r2(p.x), y: r2(p.y), r: Math.round(p.rot * 1e6) / 1e6, s: p.state, l: p.level,
       })),
     };
   }
@@ -176,7 +210,8 @@ export class Layout {
     if (!data || !Array.isArray(data.pieces)) return false;
     for (const p of data.pieces) {
       if (!TYPES[p.t] || !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.r)) continue;
-      this.add(p.t, p.x, p.y, p.r, p.s ? 1 : 0);
+      const level = Math.min(MAX_LEVEL, Math.max(TYPES[p.t].minLevel || 0, Math.round(p.l) || 0));
+      this.add(p.t, p.x, p.y, p.r, p.s ? 1 : 0, TYPES[p.t].ramp ? Math.min(level, MAX_LEVEL - 1) : level);
     }
     this.rebuild();
     return true;
