@@ -1,7 +1,8 @@
 // The train: an engine and wagons that follow a remembered route of path
 // segments, so every wagon takes the same way through switches as the engine.
 
-import { TYPES, pathPose } from './pieces.js';
+import { TYPES, pathPose, rampRise } from './pieces.js';
+import { CARS, DEFAULT_TRAIN } from './cars.js';
 import { angDiff } from './layout.js';
 
 const COUPLING = 5;
@@ -9,20 +10,10 @@ const STATION_STOP = 2.4;   // seconds waiting at a platform
 const BUMP_PAUSE = 0.45;    // seconds resting at the end of the line
 
 export class Train {
-  constructor(layout) {
+  constructor(layout, kinds = DEFAULT_TRAIN) {
     this.layout = layout;
-    this.cars = [
-      { kind: 'engine', len: 60 },
-      { kind: 'logs', len: 46 },
-      { kind: 'blocks', len: 46 },
-    ];
-    let at = 0;
-    for (const car of this.cars) {
-      car.at = at + car.len / 2;      // centre, measured from the engine's nose
-      at += car.len + COUPLING;
-    }
-    this.length = at - COUPLING;
     this.route = [];
+    this.setCars(kinds);
     this.headS = 0;
     this.forward = true;    // false while the engine pushes its wagons backwards
     this.speed = 0;
@@ -31,9 +22,22 @@ export class Train {
     this.events = [];
   }
 
+  /** Make the train up from a list of car kinds, front first. */
+  setCars(kinds) {
+    const list = kinds.filter((k) => CARS[k]);
+    this.cars = (list.length ? list : DEFAULT_TRAIN).map((kind) => ({ kind, len: CARS[kind].len }));
+    let at = 0;
+    for (const car of this.cars) {
+      car.at = at + car.len / 2;      // centre, measured from the front of the train
+      at += car.len + COUPLING;
+    }
+    this.length = at - COUPLING;
+    if (this.route.length) this.buildTail();
+  }
+
   /** Put a new train on a piece, with its wagons trailing back along the track. */
-  static spawn(layout, piece) {
-    const t = new Train(layout);
+  static spawn(layout, piece, kinds) {
+    const t = new Train(layout, kinds);
     const seg = t.pieceSeg(piece, 0, 1);
     t.route = [seg];
     t.headS = Math.max(0, seg.len - 4);
@@ -63,6 +67,25 @@ export class Train {
     return { x: w.x, y: w.y, h: l.h + piece.rot + (seg.dir > 0 ? 0 : Math.PI) };
   }
 
+  /** How many levels above the mat the track is at distance s into a segment. */
+  segAlt(seg, s) {
+    if (seg.gap) return seg.alt;
+    const piece = this.layout.get(seg.pid);
+    if (!piece) return 0;
+    const T = TYPES[piece.type];
+    if (!T.ramp) return piece.level;
+    return piece.level + rampRise(T, (seg.dir > 0 ? s : seg.len - s) / seg.len);
+  }
+
+  /** +1 while the front of the train is climbing, -1 while descending, else 0. */
+  slope() {
+    const seg = this.route[this.route.length - 1];
+    if (!seg || seg.gap) return 0;
+    const piece = this.layout.get(seg.pid);
+    const ramp = piece ? TYPES[piece.type].ramp : 0;
+    return ramp ? ramp * seg.dir : 0;
+  }
+
   /** Pose at distance d behind the front of the train. */
   poseBehind(d) {
     let pos = this.headS - d;
@@ -71,10 +94,14 @@ export class Train {
     if (pos < 0) {
       // Ran out of track behind: the last wagons sit on the mat in a line.
       const p = this.segPose(this.route[0], 0);
-      return { x: p.x + pos * Math.cos(p.h), y: p.y + pos * Math.sin(p.h), h: p.h, seg: null };
+      return {
+        x: p.x + pos * Math.cos(p.h), y: p.y + pos * Math.sin(p.h), h: p.h,
+        seg: null, alt: this.segAlt(this.route[0], 0),
+      };
     }
     const p = this.segPose(this.route[i], pos);
     p.seg = this.route[i];
+    p.alt = this.segAlt(this.route[i], pos);
     return p;
   }
 
@@ -88,7 +115,7 @@ export class Train {
       const mid = this.poseBehind(d);
       let h = Math.atan2(a.y - b.y, a.x - b.x);
       if (!this.forward) h += Math.PI;
-      return { car, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, h, seg: mid.seg };
+      return { car, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, h, seg: mid.seg, alt: mid.alt };
     });
   }
 
@@ -121,7 +148,10 @@ export class Train {
     const b = this.segPose(to, 0);
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     if (len < 1) return null;
-    return { gap: true, len, x0: a.x, y0: a.y, h0: a.h, x1: b.x, y1: b.y, h1: b.h, from, to };
+    return {
+      gap: true, len, x0: a.x, y0: a.y, h0: a.h, x1: b.x, y1: b.y, h1: b.h, from, to,
+      alt: this.segAlt(to, 0),
+    };
   }
 
   nextSegs(seg) {
@@ -164,7 +194,8 @@ export class Train {
 
   buildTail() {
     let total = this.routeBehind();
-    for (let n = 0; n < 80 && total < this.length + 20; n++) {
+    const tries = 80 + this.cars.length * 4;
+    for (let n = 0; n < tries && total < this.length + 20; n++) {
       const prev = this.prevSegs(this.route[0]);
       if (!prev) break;
       this.route.unshift(...prev);
@@ -212,7 +243,10 @@ export class Train {
       if (this.pause <= 0 && this.waiting) { this.waiting = false; this.events.push('depart'); }
       return;
     }
-    this.speed += (target - this.speed) * Math.min(1, dt * 2.5);
+    // Slow and steady up the ramp, a little quicker coming down.
+    const slope = this.slope();
+    const goal = target * (slope > 0 ? 0.7 : slope < 0 ? 1.2 : 1);
+    this.speed += (goal - this.speed) * Math.min(1, dt * 2.5);
     if (target === 0 && this.speed < 2) this.speed = 0;
     if (this.speed > 0) this.advance(this.speed * dt);
   }

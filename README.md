@@ -16,17 +16,33 @@ on phones and tablets (and with a mouse), and can be added to the home screen.
 - **Tap a piece** to turn it. **Tap a switch** to change which way the train goes.
 - **Go / Stop** starts and stops the train. The yellow button changes speed.
 - **Tap the train** to blow the whistle.
+- **Switch to the train tab** on the tray to build the train. Tap a car to add it
+  to the back, as many as you like. Tap a car in the row above to take it off.
 - Drag the mat to look around, pinch to zoom, and use the corner button to see
   the whole layout.
 
-The train stops at stations, hides in tunnels, and turns back at the end of the
-line. Track ends that nearly meet still join, the way real wooden track gives a
+The train stops at stations, hides in tunnels, slows down climbing ramps, and
+turns back at the end of the line. Track ends that nearly meet still join, the way real wooden track gives a
 little. The layout is saved on the device.
 
 ## Pieces
 
 Long and short straights, left and right curves (eight make a circle), left and
-right switches, a crossing, a bridge, a tunnel, a station, trees and houses.
+right switches, a crossing, ramps up and down, a bridge span, a river bridge, a
+tunnel, a station, trees and houses.
+
+### Going over other track
+
+A ramp climbs one level. Track added to a raised end stays up on stone piers
+until a down ramp brings it back, so ramp up, a bridge span or two, ramp down
+makes an overpass. A train on the ground passes underneath it. Tapping a bridge
+span at ground level adds the ramp up for you. Track only joins track at the
+same height, and it can climb two levels.
+
+## Train cars
+
+Steam engine, diesel engine, log wagon, toy block wagon, coal wagon, tanker,
+box car, cow wagon, passenger coach and caboose. A train can have up to 200.
 
 ## Run it
 
@@ -49,6 +65,7 @@ way it also works offline.
 | `js/pieces.js` | Piece catalogue and track geometry |
 | `js/layout.js` | Placed pieces, snapping and joints |
 | `js/train.js` | The train and how it finds its way |
+| `js/cars.js` | The kinds of train car |
 | `js/draw.js` | Canvas drawing |
 | `js/sound.js` | Synthesised sounds |
 | `js/main.js` | Touch handling, camera, game loop |

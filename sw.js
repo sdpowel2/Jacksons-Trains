@@ -1,8 +1,8 @@
 // Offline support: fetch fresh when online, fall back to the last copy when not.
-const CACHE = 'jacksons-trains-v1';
+const CACHE = 'jacksons-trains-v2';
 const FILES = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest',
-  'js/main.js', 'js/pieces.js', 'js/layout.js', 'js/train.js', 'js/draw.js', 'js/sound.js',
+  'js/main.js', 'js/pieces.js', 'js/layout.js', 'js/train.js', 'js/draw.js', 'js/sound.js', 'js/cars.js',
   'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

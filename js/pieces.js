@@ -10,6 +10,7 @@ export const GROOVE = 9.5;      // groove offset either side of the centre line
 export const LONG = 160;        // long straight
 export const SHORT = 80;        // short straight
 export const R = 200;           // curve radius (8 curves make a circle)
+export const MAX_LEVEL = 2;     // how many storeys high track can climb
 const ARC_LEN = R * Math.PI / 4;
 const STEP = 8;                 // sampling distance for drawing and hit tests
 
@@ -81,7 +82,12 @@ export const TYPES = {
     [line(0, 1, 0, 0, 0, SHORT), line(2, 3, SHORT / 2, -SHORT / 2, Math.PI / 2, SHORT)],
     { label: 'Crossing' },
   ),
-  bridge: track([line(0, 1, 0, 0, 0, LONG * 2)], { label: 'Bridge' }),
+  // Ramps climb one level. `ramp: 1` rises from connector 0 to 1, `ramp: -1` falls.
+  rampUp: track([line(0, 1, 0, 0, 0, LONG)], { ramp: 1, label: 'Ramp up' }),
+  rampDown: track([line(0, 1, 0, 0, 0, LONG)], { ramp: -1, label: 'Ramp down' }),
+  // A bridge span always stands on piers, at least one level up.
+  viaduct: track([line(0, 1, 0, 0, 0, LONG)], { minLevel: 1, label: 'Bridge' }),
+  bridge: track([line(0, 1, 0, 0, 0, LONG * 2)], { label: 'River bridge' }),
   tunnel: track([line(0, 1, 0, 0, 0, LONG)], { label: 'Tunnel' }),
   station: track([line(0, 1, 0, 0, 0, LONG)], { station: true, label: 'Station' }),
   tree: decor(28, { label: 'Tree' }),
@@ -100,5 +106,11 @@ TYPES.bridge.box.y1 = 146;
 
 export const TRAY_ORDER = [
   'straight', 'short', 'curveL', 'curveR', 'switchL', 'switchR',
-  'cross', 'bridge', 'tunnel', 'station', 'tree', 'house',
+  'cross', 'rampUp', 'viaduct', 'rampDown', 'bridge', 'tunnel', 'station', 'tree', 'house',
 ];
+
+/** Height of a ramp above its base, 0 to 1, at fraction f from connector 0. */
+export function rampRise(T, f) {
+  const g = Math.min(1, Math.max(0, T.ramp > 0 ? f : 1 - f));
+  return g * g * (3 - 2 * g);
+}

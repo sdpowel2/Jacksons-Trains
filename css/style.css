@@ -254,6 +254,97 @@ svg {
 .tray.binning.over .tray-bin { background: #c2392f; }
 .tray.binning.over .tray-bin svg { transform: scale(1.25); }
 
+.tray-row[hidden], .strip[hidden] { display: none; }
+
+/* Folder tabs on the lid of the box: track pieces or train cars. */
+.tabs {
+  position: absolute;
+  left: calc(var(--safe-l) + 12px);
+  bottom: 100%;
+  display: flex;
+  gap: 6px;
+}
+
+.tab {
+  width: 64px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: var(--box-dark);
+  border: 5px solid var(--box-dark);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  opacity: 0.88;
+}
+
+.tab canvas { pointer-events: none; filter: saturate(0.7); }
+
+.tab[aria-selected="true"] {
+  height: 52px;
+  background: var(--cream);
+  opacity: 1;
+}
+
+.tab[aria-selected="true"] canvas { filter: none; }
+
+/* The train as built so far. The front is on the right; new cars join on the left. */
+.strip {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 2px;
+  margin: 0 calc(var(--safe-r) + 12px) 9px calc(var(--safe-l) + 12px);
+  padding: 4px 8px;
+  min-height: 50px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  background:
+    linear-gradient(rgba(60, 35, 12, 0.55), rgba(60, 35, 12, 0.55)) 0 calc(50% - 9px) / 100% 3px no-repeat,
+    linear-gradient(rgba(60, 35, 12, 0.55), rgba(60, 35, 12, 0.55)) 0 calc(50% + 9px) / 100% 3px no-repeat,
+    rgba(60, 35, 12, 0.3);
+  border-radius: 14px;
+}
+
+.strip::-webkit-scrollbar { display: none; }
+
+.chip {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  height: 42px;
+  padding: 0 1px;
+  background: none;
+  border: 0;
+  touch-action: pan-x;
+}
+
+.chip canvas { pointer-events: none; }
+
+.chip::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background:
+    linear-gradient(45deg, transparent 42%, #fff 42% 58%, transparent 58%),
+    linear-gradient(-45deg, transparent 42%, #fff 42% 58%, transparent 58%),
+    var(--stop);
+}
+
+.chip:only-child::after { display: none; }
+.chip:active { transform: scale(0.9); }
+.chip.nope, .tile.nope { animation: nope 0.4s; }
+
 /* --- hint ---------------------------------------------------------------- */
 
 .hint {
@@ -348,6 +439,9 @@ svg {
 
 @media (max-height: 460px) {
   :root { --tile: 56px; --tool: 42px; }
+  .tab { width: 56px; height: 38px; }
+  .tab[aria-selected="true"] { height: 43px; }
+  .strip { margin-bottom: 6px; min-height: 44px; padding-block: 1px; }
   .tray { padding-top: 7px; padding-bottom: calc(var(--safe-b) + 7px); }
   .go { width: 68px; height: 68px; }
   .speed { width: 48px; height: 48px; }
@@ -359,5 +453,5 @@ svg {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hint, .go.nope { animation: none; }
+  .hint, .go.nope, .chip.nope, .tile.nope { animation: none; }
 }
