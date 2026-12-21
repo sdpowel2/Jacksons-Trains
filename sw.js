@@ -18,17 +18,29 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+// The lettering comes from Google Fonts; keep a copy so it looks right offline too.
+const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+
+function worthKeeping(request, res) {
+  const url = new URL(request.url);
+  if (url.origin === location.origin) return res.ok;
+  return FONT_HOSTS.includes(url.hostname) && (res.ok || res.type === 'opaque');
+}
+
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        if (res.ok && new URL(e.request.url).origin === location.origin) {
+        if (worthKeeping(e.request, res)) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(e.request, copy));
         }
         return res;
       })
-      .catch(() => caches.match(e.request, { ignoreSearch: true })),
+      .catch(async () => {
+        const hit = await caches.match(e.request, { ignoreSearch: new URL(e.request.url).origin === location.origin });
+        return hit || Response.error();
+      }),
   );
 });

@@ -810,7 +810,8 @@ if (hot && hot.ready) hot.ready((data) => start(data || {}));
 else start((hot && hot.data) || {});
 
 // Offline play when the game is hosted as its own site (not inside another page).
-if ('serviceWorker' in navigator && location.protocol === 'https:' && window.top === window) {
+const secure = location.protocol === 'https:' || location.hostname === 'localhost';
+if ('serviceWorker' in navigator && secure && window.top === window) {
   try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* not allowed here */ }
 }
 
