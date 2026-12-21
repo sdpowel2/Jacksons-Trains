@@ -47,10 +47,34 @@ let chuffBeat = 0;
 
 // --- view ----------------------------------------------------------------------
 
+/**
+ * An iPhone home-screen app that draws under the status bar can be told its
+ * screen is shorter than it is, by exactly the height of that bar. The page then
+ * stops short and a strip of bare mat shows below the tray. When the shortfall
+ * matches the status bar, stretch the page by that much.
+ */
+function fixShortScreen() {
+  const root = document.documentElement;
+  let gap = 0;
+  if (navigator.standalone === true) {
+    const portrait = window.matchMedia('(orientation: portrait)').matches;
+    const long = Math.max(screen.width, screen.height), narrow = Math.min(screen.width, screen.height);
+    const missing = (portrait ? long : narrow) - root.clientHeight;
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;visibility:hidden;width:0;height:env(safe-area-inset-top,0px)';
+    document.body.append(probe);
+    const statusBar = probe.offsetHeight;
+    probe.remove();
+    if (missing > 0 && statusBar > 0 && Math.abs(missing - statusBar) <= 2) gap = missing;
+  }
+  root.style.setProperty('--gap', `${gap}px`);
+}
+
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-  vw = window.innerWidth;
-  vh = window.innerHeight;
+  fixShortScreen();
+  vw = document.body.clientWidth;
+  vh = document.body.clientHeight;
   canvas.width = Math.round(vw * dpr);
   canvas.height = Math.round(vh * dpr);
   trayH = tray.offsetHeight;
@@ -941,7 +965,17 @@ function start(hot) {
   resize();
   commit();
   fit(false);
-  window.addEventListener('resize', () => { resize(); fit(false); });
+  // Re-measure whenever the screen changes, and a few times after launch, since
+  // an installed app can settle on its real size a moment late.
+  const remeasure = () => {
+    const w = vw, h = vh;
+    resize();
+    if (w !== vw || h !== vh) fit(false);
+  };
+  window.addEventListener('resize', remeasure);
+  window.addEventListener('orientationchange', remeasure);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', remeasure);
+  for (const ms of [300, 1000, 2500]) setTimeout(remeasure, ms);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(resize).catch(() => {});
   requestAnimationFrame((t) => { lastFrame = t; frame(t); });
 }
